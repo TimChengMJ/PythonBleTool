@@ -1,6 +1,7 @@
 """设备详情视图 —— 服务树 + 数据面板"""
 import customtkinter as ctk
-from ble_backend.device import BleDevice, BleService, BleCharacteristic
+from ble_backend.scanner import BleDevice
+from ble_backend.device import BleService, BleCharacteristic
 from .widgets import ServiceFrame, CharacteristicRow
 from .data_panel import DataPanel
 
