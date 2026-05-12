@@ -142,6 +142,14 @@ class DetailView(ctk.CTkFrame):
         else:
             self._status_indicator.configure(text="● 已断开", text_color="#F44336")
 
+    def set_connecting(self, connecting: bool):
+        """显示连接等待状态"""
+        if connecting:
+            self._status_indicator.configure(text="◌ 连接中...", text_color="#FF9800")
+            self._device_info_label.configure(text="正在连接...")
+        else:
+            self._status_indicator.configure(text="● 已连接", text_color="#4CAF50")
+
     def populate_characteristic_names(self, names_map: dict[str, str]):
         """回填标准特征名到树节点"""
         for row in self._char_rows:

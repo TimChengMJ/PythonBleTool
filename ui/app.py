@@ -71,6 +71,7 @@ class BleApp(ctk.CTk):
             on_stop_scan=self._on_stop_scan,
             on_device_click=self._on_device_click,
             on_device_double_click=self._on_device_double_click,
+            on_connect=self._on_device_double_click,
         )
         self._scan_view.pack(fill="both", expand=True)
 
@@ -80,12 +81,12 @@ class BleApp(ctk.CTk):
                 adapter = await self._adapter.get_default()
                 return adapter.bluetooth_address
             except Exception:
-                return "未检测到"
+                return None
         def _set_name(result, error):
-            if error:
-                self._scan_view.set_adapter_name("未检测到")
+            if error or result is None:
+                self._scan_view.set_adapter_name("Not detected")
             else:
-                self._scan_view.set_adapter_name(f"适配器 (0x{result:X})" if isinstance(result, int) else "未检测到")
+                self._scan_view.set_adapter_name(f"BtAddr 0x{result:X}")
         self._run_async(_detect(), _set_name)
 
     def _show_detail_view(self):
@@ -134,24 +135,31 @@ class BleApp(ctk.CTk):
 
     def _on_device_double_click(self, device: BleDevice):
         if not device.is_connectable:
-            messagebox.showinfo("提示", "该设备不可连接")
+            messagebox.showinfo("Cannot connect", "This device is not connectable")
             return
+        if self._scan_view:
+            self._scan_view.set_connecting(True)
         if self._scanner:
             self._scanner.stop()
         self._show_detail_view()
         self._detail_view.set_device(device)
         self._detail_view.set_connected_state(True)
+        self._detail_view.set_connecting(True)
         self._connected_device = device
         self._connection = BleDeviceConnection(on_status_change=self._on_connection_status_change)
 
         async def _connect():
-            services = await self._connection.connect(device.mac)
+            services = await self._connection.connect(device.mac, device.address_type_value)
             return services
 
         def _on_connected(services, error):
+            self._detail_view.set_connecting(False)
             if error:
-                messagebox.showerror("连接失败", str(error))
+                messagebox.showerror("连接失败", f"{error}")
                 self._on_back_to_scan()
+                return
+            if services is None or len(services) == 0:
+                messagebox.showwarning("警告", "连接成功但未发现任何服务")
                 return
             for svc in services:
                 svc.name = STANDARD_SERVICE_NAMES.get(svc.uuid, "")

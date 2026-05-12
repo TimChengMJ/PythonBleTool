@@ -22,6 +22,7 @@ class BleDevice:
     is_connectable: bool = False
     is_bonded: bool = False
     address_type: str = "public"
+    address_type_value: int = 0          # raw BluetoothAddressType enum value for connection
     service_uuids: list[str] = field(default_factory=list)
     manufacturer_data: bytes | None = None
     raw_advertisement: bytes | None = None
@@ -120,6 +121,7 @@ class BleScanner:
             name=name, mac=mac, rssi=args.raw_signal_strength_in_dbm,
             is_connectable=args.advertisement_type != BluetoothLEAdvertisementType.NON_CONNECTABLE_UNDIRECTED,
             address_type="random" if args.bluetooth_address_type == BluetoothAddressType.RANDOM else "public",
+            address_type_value=int(args.bluetooth_address_type) if args.bluetooth_address_type else 0,
             first_seen=now, last_seen=now,
             raw_advertisement=bytes(ad.raw_data) if hasattr(ad, 'raw_data') else None,
         )

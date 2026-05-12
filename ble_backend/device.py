@@ -6,6 +6,7 @@ from winrt.windows.devices.bluetooth import (
     BluetoothLEDevice,
     BluetoothConnectionStatus,
     BluetoothCacheMode,
+    BluetoothAddressType,
 )
 from winrt.windows.devices.bluetooth.genericattributeprofile import (
     GattDeviceService,
@@ -75,10 +76,12 @@ class BleDeviceConnection:
     def connection_params(self) -> dict:
         return dict(self._connection_params)
 
-    async def connect(self, mac: str) -> list[BleService]:
+    async def connect(self, mac: str, address_type: int = 0) -> list[BleService]:
+        """连接设备并发现服务。address_type: 0=public, 1=random (BluetoothAddressType)"""
         mac_int = self._mac_to_int(mac)
+        addr_type = BluetoothAddressType(address_type) if address_type else BluetoothAddressType.PUBLIC
         try:
-            self._device = await BluetoothLEDevice.from_bluetooth_address_async(mac_int)
+            self._device = await BluetoothLEDevice.from_bluetooth_address_async(mac_int, addr_type)
         except Exception as e:
             raise ConnectionError(f"无法连接设备 {mac}: {e}")
         if self._device is None:
