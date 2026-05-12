@@ -1,15 +1,17 @@
-"""扫描设备视图 —— nRF Connect 风格设备列表"""
+"""扫描页视图 —— nRF Connect 风格"""
 import customtkinter as ctk
-from ble_backend.scanner import BleDevice
-from config import DEFAULT_RSSI_THRESHOLD, SCAN_DURATION_SECONDS
+from config import DEFAULT_RSSI_THRESHOLD
 from .widgets import DeviceCard
+from ble_backend.scanner import BleDevice
 
 
 class ScanView(ctk.CTkFrame):
-    """扫描页视图。外部控制器通过设置 callbacks 来响应用户操作。"""
+    """扫描页视图。通过 callbacks 委托操作给外部控制器。"""
 
-    def __init__(self, parent, on_start_scan=None, on_stop_scan=None, on_device_click=None, on_device_double_click=None):
-        super().__init__(parent, fg_color="transparent")
+    def __init__(self, parent,
+                 on_start_scan=None, on_stop_scan=None,
+                 on_device_click=None, on_device_double_click=None):
+        super().__init__(parent, fg_color="#0F0F0F")
         self._on_start_scan = on_start_scan
         self._on_stop_scan = on_stop_scan
         self._on_device_click = on_device_click
@@ -18,51 +20,106 @@ class ScanView(ctk.CTkFrame):
         self._scan_timer_id = None
         self._elapsed = 0
         self._device_cards: dict[str, DeviceCard] = {}
-        self._build_toolbar()
-        self._build_device_list()
-        self._build_status_bar()
+        self._selected_mac: str | None = None
 
-    def _build_toolbar(self):
-        toolbar = ctk.CTkFrame(self, fg_color="#1E1E1E", corner_radius=0, height=48)
-        toolbar.pack(fill="x")
-        title = ctk.CTkLabel(toolbar, text="BLE Scanner", font=ctk.CTkFont(size=20, weight="bold"))
-        title.pack(side="left", padx=12, pady=8)
-        right = ctk.CTkFrame(toolbar, fg_color="transparent")
-        right.pack(side="right", padx=12, pady=8)
-        self._count_label = ctk.CTkLabel(right, text="已发现 0 台设备", font=ctk.CTkFont(size=12), text_color="#AAAAAA")
-        self._count_label.pack(side="left", padx=(0, 10))
-        self._timer_label = ctk.CTkLabel(right, text="⏱ 00:00", font=ctk.CTkFont(size=12), text_color="#888888")
-        self._timer_label.pack(side="left", padx=(0, 10))
-        self._scan_btn = ctk.CTkButton(right, text="开始扫描", width=90, command=self._toggle_scan)
-        self._scan_btn.pack(side="left")
-        sep = ctk.CTkFrame(toolbar, fg_color="transparent")
-        sep.pack(side="right", padx=12)
-        rssi_label = ctk.CTkLabel(sep, text="📶 RSSI 阈值:", font=ctk.CTkFont(size=12), text_color="#AAAAAA")
-        rssi_label.pack(side="left", padx=(0, 6))
-        self._rssi_slider = ctk.CTkSlider(sep, from_=-100, to=-30, number_of_steps=70, width=120, command=self._on_rssi_changed)
+        self._build_header()
+        self._build_list()
+        self._build_footer()
+
+    def _build_header(self):
+        """顶部区域：标题行 + 工具栏行"""
+        header = ctk.CTkFrame(self, fg_color="#181818", corner_radius=0, height=105)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+
+        # 标题行
+        title_row = ctk.CTkFrame(header, fg_color="transparent")
+        title_row.pack(fill="x", padx=14, pady=(12, 6))
+
+        ctk.CTkLabel(title_row, text="BLE Scanner",
+                     font=ctk.CTkFont(size=22, weight="bold"),
+                     text_color="#FFFFFF").pack(side="left")
+
+        self._search_entry = ctk.CTkEntry(title_row, placeholder_text="搜索设备...",
+                                          width=180, height=28, font=ctk.CTkFont(size=12),
+                                          fg_color="#2B2B2B", border_color="#3A3A3A")
+        self._search_entry.pack(side="right")
+
+        # 工具栏行
+        bar = ctk.CTkFrame(header, fg_color="transparent")
+        bar.pack(fill="x", padx=14, pady=(0, 10))
+
+        self._adapter_label = ctk.CTkLabel(bar, text="适配器: 检测中...",
+                                           font=ctk.CTkFont(size=11), text_color="#AAAAAA")
+        self._adapter_label.pack(side="left")
+
+        sep1 = ctk.CTkLabel(bar, text="·", font=ctk.CTkFont(size=11), text_color="#555555")
+        sep1.pack(side="left", padx=8)
+
+        self._count_label = ctk.CTkLabel(bar, text="0 设备",
+                                         font=ctk.CTkFont(size=11, weight="bold"),
+                                         text_color="#FFFFFF")
+        self._count_label.pack(side="left")
+
+        self._timer_label = ctk.CTkLabel(bar, text="",
+                                         font=ctk.CTkFont(size=11), text_color="#888888")
+        self._timer_label.pack(side="left", padx=8)
+
+        # 右侧控件
+        right = ctk.CTkFrame(bar, fg_color="transparent")
+        right.pack(side="right")
+
+        ctk.CTkLabel(right, text="RSSI:", font=ctk.CTkFont(size=10),
+                     text_color="#777777").pack(side="left", padx=(0, 4))
+
+        self._rssi_slider = ctk.CTkSlider(right, from_=-100, to=-30,
+                                           number_of_steps=70, width=100, height=14,
+                                           command=self._on_rssi_changed)
         self._rssi_slider.set(DEFAULT_RSSI_THRESHOLD)
-        self._rssi_slider.pack(side="left")
-        self._rssi_value_label = ctk.CTkLabel(sep, text=f"{DEFAULT_RSSI_THRESHOLD} dBm", font=ctk.CTkFont(size=11), text_color="#AAAAAA", width=60)
-        self._rssi_value_label.pack(side="left")
+        self._rssi_slider.pack(side="left", padx=(0, 6))
 
-    def _build_device_list(self):
-        self._list_frame = ctk.CTkScrollableFrame(self, fg_color="#141414", corner_radius=0)
+        self._rssi_value_label = ctk.CTkLabel(right, text=str(DEFAULT_RSSI_THRESHOLD),
+                                              font=ctk.CTkFont(size=10, weight="bold"),
+                                              text_color="#CCCCCC", width=36, anchor="w")
+        self._rssi_value_label.pack(side="left", padx=(0, 10))
+
+        self._scan_btn = ctk.CTkButton(right, text="扫描", width=80, height=28,
+                                       font=ctk.CTkFont(size=12),
+                                       fg_color="#2B5A2B", hover_color="#1F451F",
+                                       command=self._toggle_scan)
+        self._scan_btn.pack(side="left")
+
+    def _build_list(self):
+        self._list_frame = ctk.CTkScrollableFrame(self, fg_color="#0F0F0F", corner_radius=0)
         self._list_frame.pack(fill="both", expand=True)
 
-    def _build_status_bar(self):
-        self._status_bar = ctk.CTkFrame(self, fg_color="#1E1E1E", corner_radius=0, height=28)
-        self._status_bar.pack(fill="x", side="bottom")
-        self._status_label = ctk.CTkLabel(self._status_bar, text="📌 点击设备查看详情  或  双击连接", font=ctk.CTkFont(size=11), text_color="#777777")
-        self._status_label.pack(side="left", padx=12, pady=4)
+    def _build_footer(self):
+        footer = ctk.CTkFrame(self, fg_color="#181818", corner_radius=0, height=32)
+        footer.pack(fill="x", side="bottom")
+        footer.pack_propagate(False)
+
+        self._status_label = ctk.CTkLabel(footer, text="就绪",
+                                          font=ctk.CTkFont(size=11), text_color="#777777")
+        self._status_label.pack(side="left", padx=14, pady=4)
+
+        self._hint_label = ctk.CTkLabel(footer, text="单击查看详情 · 双击连接",
+                                        font=ctk.CTkFont(size=11), text_color="#555555")
+        self._hint_label.pack(side="right", padx=14, pady=4)
+
+    # ---- Public API ----
+
+    def set_adapter_name(self, name: str):
+        self._adapter_label.configure(text=f"适配器: {name}")
 
     def set_scanning_state(self, scanning: bool):
         self._scanning = scanning
         if scanning:
-            self._scan_btn.configure(text="⏹ 停止扫描", fg_color="#C62828", hover_color="#B71C1C")
+            self._scan_btn.configure(text="⏹ 停止", fg_color="#8B1A1A", hover_color="#6B0000")
             self._elapsed = 0
+            self._timer_label.configure(text="⏱ 00:00")
             self._update_timer()
         else:
-            self._scan_btn.configure(text="开始扫描", fg_color=["#3B8ED0", "#1F6AA5"], hover_color=["#36719F", "#144870"])
+            self._scan_btn.configure(text="扫描", fg_color="#2B5A2B", hover_color="#1F451F")
             if self._scan_timer_id:
                 self.after_cancel(self._scan_timer_id)
                 self._scan_timer_id = None
@@ -70,13 +127,15 @@ class ScanView(ctk.CTkFrame):
     def update_device(self, device: BleDevice):
         if device.mac in self._device_cards:
             card = self._device_cards[device.mac]
-            card.rssi_bar.set_rssi(device.rssi)
             card.device = device
+            card.update_rssi(device.rssi)
         else:
-            card = DeviceCard(self._list_frame, device, on_click=self._on_device_click, on_double_click=self._on_device_double_click)
-            card.pack(fill="x", padx=6, pady=2)
+            card = DeviceCard(self._list_frame, device,
+                              on_click=self._on_device_click,
+                              on_double_click=self._on_device_double_click)
+            card.pack(fill="x", padx=10, pady=3)
             self._device_cards[device.mac] = card
-        self._count_label.configure(text=f"已发现 {len(self._device_cards)} 台设备")
+        self._count_label.configure(text=f"{len(self._device_cards)} 设备")
 
     def update_status(self, text: str):
         self._status_label.configure(text=text)
@@ -85,10 +144,20 @@ class ScanView(ctk.CTkFrame):
         for card in self._device_cards.values():
             card.destroy()
         self._device_cards.clear()
-        self._count_label.configure(text="已发现 0 台设备")
+        self._selected_mac = None
+        self._count_label.configure(text="0 设备")
 
     def get_rssi_threshold(self) -> int:
         return int(self._rssi_slider.get())
+
+    def set_selected_device(self, mac: str | None):
+        if self._selected_mac and self._selected_mac in self._device_cards:
+            self._device_cards[self._selected_mac].set_selected(False)
+        self._selected_mac = mac
+        if mac and mac in self._device_cards:
+            self._device_cards[mac].set_selected(True)
+
+    # ---- Internal ----
 
     def _toggle_scan(self):
         if self._scanning:
@@ -99,7 +168,7 @@ class ScanView(ctk.CTkFrame):
                 self._on_start_scan()
 
     def _on_rssi_changed(self, value):
-        self._rssi_value_label.configure(text=f"{int(float(value))} dBm")
+        self._rssi_value_label.configure(text=str(int(float(value))))
 
     def _update_timer(self):
         if not self._scanning:

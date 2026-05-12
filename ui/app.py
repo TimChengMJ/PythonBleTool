@@ -30,7 +30,6 @@ class BleApp(ctk.CTk):
         ctk.set_appearance_mode(APPEARANCE_MODE)
         ctk.set_default_color_theme(COLOR_THEME)
 
-        # BLE 后端
         self._adapter = AdapterManager()
         self._scanner: BleScanner | None = None
         self._connection: BleDeviceConnection | None = None
@@ -38,11 +37,8 @@ class BleApp(ctk.CTk):
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
         self._thread.start()
 
-        # 页面
         self._scan_view: ScanView | None = None
         self._detail_view: DetailView | None = None
-
-        # 数据
         self._connected_device: BleDevice | None = None
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -63,6 +59,8 @@ class BleApp(ctk.CTk):
                     self.after(0, callback, None, e)
         asyncio.run_coroutine_threadsafe(_wrapper(), self._loop)
 
+    # ---- Page routing ----
+
     def _show_scan_view(self):
         if self._detail_view:
             self._detail_view.destroy()
@@ -75,6 +73,20 @@ class BleApp(ctk.CTk):
             on_device_double_click=self._on_device_double_click,
         )
         self._scan_view.pack(fill="both", expand=True)
+
+        # Detect adapter name
+        async def _detect():
+            try:
+                adapter = await self._adapter.get_default()
+                return adapter.bluetooth_address
+            except Exception:
+                return "未检测到"
+        def _set_name(result, error):
+            if error:
+                self._scan_view.set_adapter_name("未检测到")
+            else:
+                self._scan_view.set_adapter_name(f"适配器 (0x{result:X})" if isinstance(result, int) else "未检测到")
+        self._run_async(_detect(), _set_name)
 
     def _show_detail_view(self):
         if self._scan_view:
@@ -91,6 +103,8 @@ class BleApp(ctk.CTk):
             on_export_log=self._on_export_log,
         )
         self._detail_view.pack(fill="both", expand=True)
+
+    # ---- Scanning ----
 
     def _on_start_scan(self):
         self._scanner = BleScanner(on_device_found=self._on_device_found)
@@ -110,10 +124,13 @@ class BleApp(ctk.CTk):
     def _on_device_found(self, device: BleDevice):
         self.after(0, lambda: self._scan_view.update_device(device) if self._scan_view else None)
 
+    # ---- Device interaction ----
+
     def _on_device_click(self, device: BleDevice):
         if self._scan_view:
+            self._scan_view.set_selected_device(device.mac)
             services = ", ".join(f"0x{s[4:8].upper()}" for s in device.service_uuids[:4]) if device.service_uuids else "无"
-            self._scan_view.update_status(f"📌 {device.name} | {device.mac} | {device.rssi} dBm | 服务: {services}")
+            self._scan_view.update_status(f"{device.name} | {device.mac} | {device.rssi} dBm | 服务: {services}")
 
     def _on_device_double_click(self, device: BleDevice):
         if not device.is_connectable:
@@ -136,16 +153,16 @@ class BleApp(ctk.CTk):
                 messagebox.showerror("连接失败", str(error))
                 self._on_back_to_scan()
                 return
-            names_map = {}
             for svc in services:
                 svc.name = STANDARD_SERVICE_NAMES.get(svc.uuid, "")
                 for ch in svc.characteristics:
                     ch.name = STANDARD_CHAR_NAMES.get(ch.uuid, "")
-                    names_map[ch.uuid] = ch.name
             self._detail_view.set_services(services)
             self._detail_view.set_connection_params(self._connection.connection_params)
 
         self._run_async(_connect(), _on_connected)
+
+    # ---- Connection status ----
 
     def _on_connection_status_change(self, status: str, reason: str | None):
         self.after(0, lambda: self._handle_status(status, reason))
@@ -156,51 +173,46 @@ class BleApp(ctk.CTk):
                 self._detail_view.set_connected_state(False)
             messagebox.showwarning("连接断开", reason or "设备已断开连接")
 
+    # ---- GATT operations ----
+
     def _on_read(self, char: BleCharacteristic):
         async def _read():
             return await GattOperator.read(char.handle)
-
         def _done(data, error):
             if error:
                 messagebox.showerror("读取失败", str(error))
                 return
             self._detail_view.data_panel.show_read_value(data)
-
         self._run_async(_read(), _done)
 
     def _on_write(self, char: BleCharacteristic, data: bytes, with_response: bool):
         async def _write():
             await GattOperator.write(char.handle, data, with_response)
-
         def _done(result, error):
             if error:
                 messagebox.showerror("写入失败", str(error))
-
         self._run_async(_write(), _done)
 
     def _on_subscribe(self, char: BleCharacteristic):
         def _on_notify(data: bytes):
             self.after(0, lambda: self._detail_view.data_panel.append_notify_log(data, "NTF"))
-
         async def _subscribe():
             await GattOperator.subscribe(char.handle, _on_notify)
-
         def _done(result, error):
             if error:
                 messagebox.showerror("订阅失败", str(error))
                 return
             self._detail_view.data_panel.set_subscribed_state(True)
-
         self._run_async(_subscribe(), _done)
 
     def _on_unsubscribe(self, char: BleCharacteristic):
         async def _unsubscribe():
             await GattOperator.unsubscribe(char.handle)
-
         def _done(result, error):
             self._detail_view.data_panel.set_subscribed_state(False)
-
         self._run_async(_unsubscribe(), _done)
+
+    # ---- Navigation ----
 
     def _on_back_to_scan(self):
         self._disconnect_and_cleanup()
@@ -218,6 +230,8 @@ class BleApp(ctk.CTk):
             self._connection = None
         self._connected_device = None
 
+    # ---- Export log ----
+
     def _on_export_log(self):
         path = filedialog.asksaveasfilename(
             defaultextension=".txt",
@@ -225,10 +239,12 @@ class BleApp(ctk.CTk):
         )
         if not path:
             return
-        log_text = self._detail_view.data_panel._log_text.get("1.0", "end-1c")
+        log_text = self._detail_view.data_panel._log_textbox.get("1.0", "end-1c")
         with open(path, "w", encoding="utf-8") as f:
             f.write(log_text)
         messagebox.showinfo("导出", "日志已导出")
+
+    # ---- Cleanup ----
 
     def _on_close(self):
         if self._scanner:
